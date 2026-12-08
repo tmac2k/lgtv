@@ -417,6 +417,51 @@ def discover(timeout=3.0):
     return sorted((ip, clean(device_name(ip, h.get("location", "")))) for ip, h in found.items())
 
 
+def local_subnets():
+    """The /24 around this machine's primary IPv4 address, if it's a private network."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("192.0.2.1", 9))  # no packet is sent; this just picks the outgoing interface
+        ip = s.getsockname()[0]
+    except OSError:
+        return []
+    finally:
+        s.close()
+    addr = ipaddress.ip_address(ip)
+    if not addr.is_private or addr.is_loopback:
+        return []
+    return [ipaddress.ip_network(ip + "/24", strict=False)]
+
+
+def is_lg_tv(ip, timeout=1.0):
+    """True if ip accepts TLS on 3001 with a certificate issued to LG Electronics."""
+    try:
+        raw = socket.create_connection((str(ip), 3001), timeout=timeout)
+    except OSError:
+        return False
+    try:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE  # only identifying the device, nothing is sent
+        with ctx.wrap_socket(raw, server_hostname=str(ip)) as s:
+            der = s.getpeercert(binary_form=True) or b""
+    except (OSError, ssl.SSLError):
+        return False
+    finally:
+        raw.close()
+    return b"LG Electronics" in der
+
+
+def scan(networks=None, workers=64):
+    """Fallback for when SSDP replies are blocked (e.g. a host firewall drops them):
+    probe port 3001 across the local subnet and keep hosts with an LG certificate."""
+    from concurrent.futures import ThreadPoolExecutor
+    hosts = [h for n in (local_subnets() if networks is None else networks) for h in n.hosts()]
+    with ThreadPoolExecutor(workers) as ex:
+        hits = [str(h) for h, ok in zip(hosts, ex.map(is_lg_tv, hosts)) if ok]
+    return sorted(hits, key=ipaddress.ip_address)
+
+
 def device_name(ip, location):
     """Fetch friendlyName from an SSDP description, only over plain HTTP from the responder itself
     (no other schemes, no redirects, size-limited) so a spoofed reply can't point us elsewhere."""
@@ -584,7 +629,11 @@ def run(args):
     if c == "discover":
         tvs = discover(args.timeout)
         if not tvs:
-            print("No TVs answered. Make sure the TV is on, then pass its IP to `lgtv pair` "
+            print("No SSDP replies (a firewall may be blocking them); scanning the local network...",
+                  file=sys.stderr)
+            tvs = [(ip, "LG TV (found by scan)") for ip in scan()]
+        if not tvs:
+            print("No TVs found. Make sure the TV is on, then pass its IP to `lgtv pair` "
                   "(find it in the TV's network settings or your router).")
         for ip, name in tvs:
             print(f"{ip:16} {name}")

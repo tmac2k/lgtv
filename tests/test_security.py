@@ -160,6 +160,16 @@ class Discovery(unittest.TestCase):
         conn.assert_called_once_with("192.0.2.1", 1234, timeout=2)
         self.assertEqual(lgtv.clean(name), "Living [31mRoom")
 
+    def test_scan_keeps_only_lg_hosts(self):
+        net = lgtv.ipaddress.ip_network("192.0.2.0/29")
+        with mock.patch.object(lgtv, "is_lg_tv", side_effect=lambda h: str(h) in ("192.0.2.5", "192.0.2.2")):
+            self.assertEqual(lgtv.scan([net]), ["192.0.2.2", "192.0.2.5"])
+
+    def test_scan_skips_public_networks(self):
+        with mock.patch("socket.socket") as sock:
+            sock.return_value.getsockname.return_value = ("8.8.4.4", 0)
+            self.assertEqual(lgtv.local_subnets(), [])
+
 
 class Sanitizing(unittest.TestCase):
     def test_clean_strips_control_chars(self):

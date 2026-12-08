@@ -27,6 +27,8 @@ An existing non-symlink `lgtv` in the target directory is kept as `lgtv.bak`.
    ```sh
    lgtv discover
    ```
+   This listens for SSDP replies. Host firewalls such as ufw often drop those, so if none
+   arrive it scans your local /24 for port 3001 and lists hosts with an LG certificate.
    If nothing shows up, look up the TV's IP in its network settings or your router.
 4. Pair, then accept the prompt on the TV screen:
    ```sh
